@@ -1,0 +1,66 @@
+# Penjaga runner: tiap 30 menit membaca antrean run repo privat yang dijaga (token baca-saja, secret JAGA_TOKEN).
+# Merah = runner tampak macet -> GitHub mengirim email "Run failed" ke pemilik repo ini. Aturan + langkah: README.md.
+# Log repo publik terbaca siapa saja: skrip hanya mencetak id run, nama workflow, waktu/lama antre, dan saran.
+name: jaga
+run-name: "${{ inputs.uji_paksa && 'jaga UJI PAKSA' || 'jaga' }}"
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"  # periksa: menit ke-7 dan ke-37 tiap jam (bukan :00, jam ramai jadwal GitHub)
+    - cron: "23 2 1 * *"    # keepalive bulanan: tanggal 1, 02:23 UTC
+  workflow_dispatch:
+    inputs:
+      uji_paksa:
+        description: "Sengaja gagal untuk menguji email (centang = run ini merah)"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: jaga
+  cancel-in-progress: false
+
+jobs:
+  periksa:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '7,37 * * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read  # riwayat run jaga di repo ini (anti-banjir); repo privat dibaca dengan JAGA_TOKEN
+    steps:
+      - name: Ambil skrip repo ini (git biasa, tanpa action pihak ketiga)
+        run: |
+          git init -q jaga
+          git -C jaga fetch -q --depth 1 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git -C jaga checkout -q FETCH_HEAD
+      - name: Periksa antrean runner
+        env:
+          JAGA_TOKEN: ${{ secrets.JAGA_TOKEN }}
+          JAGA_REPO: ${{ secrets.JAGA_REPO }}
+          TOKEN_REPO_SENDIRI: ${{ github.token }}
+          UJI_PAKSA: ${{ inputs.uji_paksa && 'true' || 'false' }}
+        run: node jaga/jaga.mjs
+
+  keepalive:
+    # Jadwal di repo publik dimatikan GitHub sesudah 60 hari tanpa aktivitas repo. Sebulan sekali: satu commit kosong
+    # (aktivitas repo). Sengaja BUKAN API "enable workflow": workflow yang diaktifkan ulang mengirim email jadwal ke
+    # pengguna yang mengaktifkan (di sini bot), bukan ke Owner. Tidak menjalankan kode repo. Gagal = run merah = email.
+    if: github.event.schedule == '23 2 1 * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: Commit kosong bulanan (keepalive)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          asal="https://x-access-token:${GH_TOKEN}@${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}"
+          git init -q keepalive
+          git -C keepalive fetch -q --depth 1 --no-tags "$asal" "$GITHUB_REF"
+          git -C keepalive checkout -q FETCH_HEAD
+          git -C keepalive -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q --allow-empty -m "keepalive bulanan (jaga.yml)"
+          git -C keepalive push -q "$asal" "HEAD:$GITHUB_REF"
+          echo "keepalive: commit kosong terkirim"
