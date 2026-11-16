@@ -1,0 +1,17 @@
+# Uji sekali (README langkah 1): membuktikan GitHub Actions di repo publik ini berjalan. Boleh dihapus sesudah lulus.
+name: halo
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  halo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Halo
+        run: |
+          echo "halo: Actions repo publik berjalan"
+          node --version
